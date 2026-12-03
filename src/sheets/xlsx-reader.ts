@@ -52,8 +52,25 @@ function zoneToSlug(raw: string): string {
   return slug;
 }
 
+/** Confere os 2 dígitos verificadores do CPF. */
+function cpfChecksumOk(c: string): boolean {
+  if (!/^\d{11}$/.test(c) || /^(\d)\1+$/.test(c)) return false;
+  const dv = (n: number) => {
+    let s = 0;
+    for (let i = 0; i < n; i++) s += Number(c[i]) * (n + 1 - i);
+    return ((s * 10) % 11) % 10;
+  };
+  return dv(9) === Number(c[9]) && dv(10) === Number(c[10]);
+}
+
 function normalizeCpf(raw: string): string | null {
-  const digits = raw.replace(/\D/g, "");
+  let digits = raw.replace(/\D/g, "");
+  // Excel apaga o zero da frente quando o CPF está como número
+  // ("5736679850" → "05736679850"). Só completa se o CPF ficar válido.
+  if (digits.length === 9 || digits.length === 10) {
+    const padded = digits.padStart(11, "0");
+    if (cpfChecksumOk(padded)) digits = padded;
+  }
   if (digits.length !== 11) return null;
   return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
 }
@@ -121,6 +138,13 @@ export function readEventInfoFromBuffer(buffer: Buffer): EventInfo {
     name = parts.filter((p) => p !== matchPart).join(" - ").trim();
   } else if (/\s+x\s+/i.test(transmissao)) {
     match = transmissao;
+  }
+  // Sem o traço entre o ano e o confronto ("...PETROBRAS - 2026 Flamengo (RJ)
+  // x Red Bull"), o ano grudava no 1º time. Corta tudo até o ano.
+  const yearGlued = match.match(/^(.*\b20\d{2})\s+(.+\s+x\s+.+)$/i);
+  if (yearGlued) {
+    name = [name, yearGlued[1]].filter(Boolean).join(" - ").trim();
+    match = yearGlued[2].trim();
   }
   // Rodada dupla ("A x B / C x D"): busca pelo 1º jogo — o evento do portal
   // tem o nome com os dois jogos, então o 1º já identifica.
